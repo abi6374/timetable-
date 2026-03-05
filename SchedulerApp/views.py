@@ -120,8 +120,7 @@ class Schedule:
         newClass.set_room(
             data.get_rooms()[random.randrange(0, len(data.get_rooms()))])
 
-        # Use section-specific instructors if an assignment exists, else fall back
-        # to course-level instructors.
+        
         try:
             assignment = SectionCourseAssignment.objects.get(
                 section__section_id=section.section_id, course=course
@@ -164,18 +163,13 @@ class Schedule:
             # print(classes[i].course.course_name, classes[i].meeting_time, classes[i].section, classes[i].room, classes[i].instructor)
 
             for j in range(i + 1, len(classes)):
-                # Same course on same day
-                if (classes[i].course.course_name == classes[j].course.course_name and \
-                    str(classes[i].meeting_time).split()[1] == str(classes[j].meeting_time).split()[1]):
-                    self._numberOfConflicts += 1
-
-                # Teacher with lectures in different timetable at same time
+                # Teacher with lectures in different sections at same time
                 if (classes[i].section != classes[j].section and \
                     classes[i].meeting_time == classes[j].meeting_time and \
                     classes[i].instructor == classes[j].instructor):
                     self._numberOfConflicts += 1
 
-                # Duplicate time in a department
+                # Duplicate time in a department (same section, same time slot)
                 if (classes[i].section == classes[j].section and \
                     classes[i].meeting_time == classes[j].meeting_time):
                     self._numberOfConflicts += 1
@@ -274,7 +268,7 @@ def timetable(request):
     geneticAlgorithm = GeneticAlgorithm()
     schedule = population.getSchedules()[0]
 
-    while (schedule.getFitness() != 1.0) and (VARS['generationNum'] < 100):
+    while (schedule.getFitness() != 1.0) and (VARS['generationNum'] < 200):
         if VARS['terminateGens']:
             return HttpResponse('')
 
