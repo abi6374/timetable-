@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{% block content %}
+{% load static %}
+
+<div class="page-header">
+  <div class="page-breadcrumb">
+    <i class="bi bi-building-fill"></i>
+    <span>Rooms</span>
+  </div>
+  <h2>Manage Rooms</h2>
+  <p>View and remove existing rooms.</p>
+</div>
+
+<div class="form-page-wrap" style="max-width: 860px;">
+  <div class="tab-pills">
+    <a href="{% url 'roomAdd' %}" class="tab-pill">Add Room</a>
+    <span class="tab-pill active">View &amp; Edit</span>
+  </div>
+
+  <div class="glass-card" style="padding: 0; overflow: hidden;">
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Room No.</th>
+            <th>Seating Capacity</th>
+            <th style="width:60px; text-align:center;">Remove</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for rm in rooms %}
+          <tr>
+            <td>{{ rm.r_number }}</td>
+            <td>{{ rm.seating_capacity }}</td>
+            <td style="text-align:center;">
+              <form action="{% url 'deleteroom' rm.id %}" method="post">
+                {% csrf_token %}
+                <button type="submit" class="btn-delete" title="Delete room">
+                  <i class="bi bi-trash3-fill"></i>
+                </button>
+              </form>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="3" style="text-align:center; color: var(--text-secondary); padding: 32px;">
+              No rooms added yet.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block content %}
+{% load static %}
+
+<div class="page-header">
+    <div class="page-breadcrumb">
+        <i class="bi bi-person-lines-fill"></i>
+        <span>Assignments</span>
+    </div>
+    <h2>Assign Instructors to Sections</h2>
+    <p>Dedicate specific instructors to each section's course to prevent scheduling conflicts.</p>
+</div>
+
+<div class="form-page-wrap">
+    <div class="tab-pills">
+        <span class="tab-pill active">Add Assignment</span>
+        <a href="{% url 'assignmentEdit' %}" class="tab-pill">View &amp; Edit</a>
+    </div>
+
+    <div class="glass-card">
+        <!-- Info callout -->
+        <div
+            style="display:flex; gap:14px; align-items:flex-start; background:rgba(79,195,247,0.07); border:1px solid rgba(79,195,247,0.2); border-radius:10px; padding:16px 18px; margin-bottom:28px;">
+            <i class="bi bi-info-circle-fill"
+                style="color:var(--accent1); font-size:1.2rem; margin-top:2px; flex-shrink:0;"></i>
+            <div style="font-size:0.88rem; color:var(--text-secondary); line-height:1.6;">
+                <strong style="color:var(--text-primary);">How this works:</strong>
+                Select a <em>Section</em>, a <em>Course</em>, and the <em>instructors dedicated to that section</em>.
+                The AI scheduler will then only assign those instructors when generating that section's timetable,
+                keeping each section's instructors separate and conflict-free.
+            </div>
+        </div>
+
+        <form method="post">
+            {% csrf_token %}
+            <div class="django-form">
+                {{ form.as_p }}
+            </div>
+            <button type="submit" class="btn-submit">
+                <i class="bi bi-plus-circle-fill"></i>
+                Save Assignment
+            </button>
+        </form>
+    </div>
+</div>
+
+{% endblock %}
