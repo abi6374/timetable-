@@ -1,0 +1,509 @@
+"""
+Timetable scheduling engine — genetic algorithm adapted for the new academic model.
+
+Key improvements over the original:
+- Works with TimeSlot (proper times) instead of MeetingTime (string-based)
+- Supports lab sessions spanning multiple consecutive slots
+- Section-aware: generates per-section timetables
+- Conflict checking: room, faculty, and section clashes
+- Saves results as TimetableEntry objects
+"""
+import random
+from collections import defaultdict
+from django.utils import timezone
+from .models import (
+    Room, TimeSlot, Faculty, Subject, Section,
+    CourseOffering, Timetable, TimetableEntry,
+    DAYS_OF_WEEK,
+)
+
+
+# ──────────────────────────────────────────────────────────────
+# GA Parameters
+# ──────────────────────────────────────────────────────────────
+
+POPULATION_SIZE = 30
+NUMB_OF_ELITE_SCHEDULES = 2
+TOURNAMENT_SELECTION_SIZE = 8
+MUTATION_RATE = 0.05
+
+
+# ──────────────────────────────────────────────────────────────
+# Data Loader
+# ──────────────────────────────────────────────────────────────
+
+class ScheduleData:
+    """Loads all data needed for timetable generation."""
+
+    def __init__(self, sections):
+        self.sections = list(sections)
+        self.rooms = list(Room.objects.filter(room_type='CLASSROOM'))
+        self.lab_rooms = list(Room.objects.filter(room_type='LAB'))
+        self.all_rooms = list(Room.objects.all())
+
+        # Only teaching slots (REGULAR type) for scheduling
+        self.time_slots = list(
+            TimeSlot.objects.filter(slot_type='REGULAR').order_by('day', 'slot_number')
+        )
+
+        # Build a lookup: day -> sorted list of regular slots
+        self.slots_by_day = defaultdict(list)
+        for slot in self.time_slots:
+            self.slots_by_day[slot.day].append(slot)
+
+        # Load course offerings for the target sections
+        self.offerings = list(
+            CourseOffering.objects.filter(
+                section__in=self.sections
+            ).select_related('subject', 'section').prefetch_related('faculty')
+        )
+
+    def get_rooms_for_type(self, subject_type):
+        if subject_type == 'LAB':
+            return self.lab_rooms if self.lab_rooms else self.all_rooms
+        return self.rooms if self.rooms else self.all_rooms
+
+    def get_consecutive_slots(self, day, start_slot_number, count):
+        """Get `count` consecutive slots starting from `start_slot_number` on `day`."""
+        day_slots = self.slots_by_day.get(day, [])
+        result = []
+        for slot in day_slots:
+            if slot.slot_number >= start_slot_number and len(result) < count:
+                if not result or slot.slot_number == result[-1].slot_number + 1:
+                    result.append(slot)
+                else:
+                    # Gap found, not consecutive
+                    result = [slot] if slot.slot_number >= start_slot_number else []
+        return result if len(result) == count else []
+
+
+# ──────────────────────────────────────────────────────────────
+# Schedule Class (one assignment of a subject to a slot)
+# ──────────────────────────────────────────────────────────────
+
+class ScheduleClass:
+    """Represents one class assignment in a candidate schedule."""
+
+    def __init__(self, offering):
+        self.offering = offering         # CourseOffering
+        self.section = offering.section  # Section
+        self.subject = offering.subject  # Subject
+        self.faculty = None              # Faculty
+        self.time_slot = None            # TimeSlot (first slot)
+        self.room = None                 # Room
+        self.duration_slots = 1          # int
+        self.entry_type = 'REGULAR'      # str
+
+        # Set lab properties
+        if self.subject.subject_type == 'LAB':
+            self.duration_slots = self.subject.lab_duration_slots
+            self.entry_type = 'LAB'
+
+
+# ──────────────────────────────────────────────────────────────
+# Schedule (one candidate solution)
+# ──────────────────────────────────────────────────────────────
+
+class Schedule:
+    """A candidate timetable for all given sections."""
+
+    def __init__(self, data):
+        self.data = data
+        self.classes = []
+        self._fitness = -1
+        self._conflicts = 0
+        self._fitness_changed = True
+
+    def get_classes(self):
+        self._fitness_changed = True
+        return self.classes
+
+    @property
+    def fitness(self):
+        if self._fitness_changed:
+            self._fitness = self._calculate_fitness()
+            self._fitness_changed = False
+        return self._fitness
+
+    @property
+    def conflicts(self):
+        if self._fitness_changed:
+            self._calculate_fitness()
+        return self._conflicts
+
+    def initialize(self):
+        """Create random class assignments from course offerings."""
+        for offering in self.data.offerings:
+            weekly_hours = offering.effective_weekly_hours
+            subject = offering.subject
+
+            if subject.subject_type == 'LAB':
+                # Labs: schedule as multi-slot blocks
+                lab_slots_needed = subject.lab_duration_slots
+                sessions = max(1, weekly_hours // lab_slots_needed)
+                for _ in range(sessions):
+                    cls = ScheduleClass(offering)
+                    self._assign_random(cls, is_lab=True)
+                    self.classes.append(cls)
+            else:
+                # Theory: one slot per session
+                sessions = weekly_hours
+                for _ in range(sessions):
+                    cls = ScheduleClass(offering)
+                    self._assign_random(cls, is_lab=False)
+                    self.classes.append(cls)
+
+        return self
+
+    def _assign_random(self, cls, is_lab=False):
+        """Assign a random time slot, room, and faculty to a class."""
+        slots = self.data.time_slots
+        if not slots:
+            return
+
+        if is_lab and cls.duration_slots > 1:
+            # Try to assign consecutive slots for lab
+            days = list(self.data.slots_by_day.keys())
+            random.shuffle(days)
+            assigned = False
+            for day in days:
+                day_slots = self.data.slots_by_day[day]
+                if len(day_slots) < cls.duration_slots:
+                    continue
+                start_idx = random.randrange(0, len(day_slots) - cls.duration_slots + 1)
+                start_slot = day_slots[start_idx]
+                consec = self.data.get_consecutive_slots(
+                    day, start_slot.slot_number, cls.duration_slots
+                )
+                if consec:
+                    cls.time_slot = consec[0]
+                    assigned = True
+                    break
+            if not assigned:
+                cls.time_slot = random.choice(slots)
+        else:
+            cls.time_slot = random.choice(slots)
+
+        # Assign room
+        rooms = self.data.get_rooms_for_type(cls.subject.subject_type)
+        if rooms:
+            cls.room = random.choice(rooms)
+
+        # Assign faculty
+        faculty_list = list(cls.offering.faculty.all())
+        if faculty_list:
+            cls.faculty = random.choice(faculty_list)
+
+    def _calculate_fitness(self):
+        """Calculate fitness based on conflicts. 1.0 = perfect."""
+        self._conflicts = 0
+        classes = self.classes
+
+        for i in range(len(classes)):
+            # Room capacity check
+            if classes[i].room and classes[i].room.seating_capacity < classes[i].subject.max_students:
+                self._conflicts += 1
+
+            for j in range(i + 1, len(classes)):
+                if classes[i].time_slot is None or classes[j].time_slot is None:
+                    continue
+
+                same_slot = classes[i].time_slot.id == classes[j].time_slot.id
+
+                if not same_slot:
+                    # Check lab overlap (multi-slot labs may conflict)
+                    if classes[i].duration_slots > 1 or classes[j].duration_slots > 1:
+                        same_slot = self._check_slot_overlap(classes[i], classes[j])
+
+                if same_slot:
+                    # Same faculty in different sections at same time
+                    if (classes[i].faculty and classes[j].faculty and
+                            classes[i].section.id != classes[j].section.id and
+                            classes[i].faculty.id == classes[j].faculty.id):
+                        self._conflicts += 1
+
+                    # Same section, same time = double booking
+                    if classes[i].section.id == classes[j].section.id:
+                        self._conflicts += 1
+
+                    # Same room at same time
+                    if (classes[i].room and classes[j].room and
+                            classes[i].room.id == classes[j].room.id):
+                        self._conflicts += 1
+
+        return 1.0 / (self._conflicts + 1)
+
+    def _check_slot_overlap(self, cls_a, cls_b):
+        """Check if two multi-slot classes overlap."""
+        if cls_a.time_slot.day != cls_b.time_slot.day:
+            return False
+
+        a_start = cls_a.time_slot.slot_number
+        a_end = a_start + cls_a.duration_slots - 1
+        b_start = cls_b.time_slot.slot_number
+        b_end = b_start + cls_b.duration_slots - 1
+
+        return a_start <= b_end and b_start <= a_end
+
+
+# ──────────────────────────────────────────────────────────────
+# Population
+# ──────────────────────────────────────────────────────────────
+
+class Population:
+    """A population of candidate schedules."""
+
+    def __init__(self, size, data):
+        self.data = data
+        self.schedules = []
+        for _ in range(size):
+            self.schedules.append(Schedule(data).initialize())
+
+
+# ──────────────────────────────────────────────────────────────
+# Genetic Algorithm
+# ──────────────────────────────────────────────────────────────
+
+class GeneticAlgorithm:
+    """Evolves schedule populations using crossover and mutation."""
+
+    def evolve(self, population):
+        return self._mutate_population(self._crossover_population(population))
+
+    def _crossover_population(self, population):
+        new_pop = Population(0, population.data)
+
+        # Keep elite schedules
+        for i in range(NUMB_OF_ELITE_SCHEDULES):
+            new_pop.schedules.append(population.schedules[i])
+
+        # Crossover the rest
+        for i in range(NUMB_OF_ELITE_SCHEDULES, POPULATION_SIZE):
+            parent_a = self._tournament_select(population)
+            parent_b = self._tournament_select(population)
+            child = self._crossover(parent_a, parent_b, population.data)
+            new_pop.schedules.append(child)
+
+        return new_pop
+
+    def _mutate_population(self, population):
+        for i in range(NUMB_OF_ELITE_SCHEDULES, len(population.schedules)):
+            self._mutate(population.schedules[i])
+        return population
+
+    def _crossover(self, parent_a, parent_b, data):
+        child = Schedule(data).initialize()
+        for i in range(min(len(child.classes), len(parent_a.classes), len(parent_b.classes))):
+            if random.random() > 0.5:
+                child.classes[i] = parent_a.classes[i]
+            else:
+                child.classes[i] = parent_b.classes[i]
+        return child
+
+    def _mutate(self, schedule):
+        mutant = Schedule(schedule.data).initialize()
+        for i in range(min(len(schedule.classes), len(mutant.classes))):
+            if MUTATION_RATE > random.random():
+                schedule.classes[i] = mutant.classes[i]
+        return schedule
+
+    def _tournament_select(self, population):
+        tournament = random.sample(
+            population.schedules,
+            min(TOURNAMENT_SELECTION_SIZE, len(population.schedules))
+        )
+        return max(tournament, key=lambda s: s.fitness)
+
+
+# ──────────────────────────────────────────────────────────────
+# Timetable Generator (orchestrator)
+# ──────────────────────────────────────────────────────────────
+
+# Global state for progress tracking
+GENERATION_STATE = {
+    'running': False,
+    'generation_num': 0,
+    'fitness': 0.0,
+    'terminate': False,
+    'total_generations': 0,
+}
+
+
+class TimetableGenerator:
+    """Orchestrates timetable generation for selected sections."""
+
+    def __init__(self, sections, max_generations=200):
+        self.sections = sections
+        self.max_generations = max_generations
+        self.data = None
+        self.best_schedule = None
+
+    def generate(self):
+        """Run the genetic algorithm and return the best schedule."""
+        global GENERATION_STATE
+
+        GENERATION_STATE['running'] = True
+        GENERATION_STATE['generation_num'] = 0
+        GENERATION_STATE['fitness'] = 0.0
+        GENERATION_STATE['terminate'] = False
+        GENERATION_STATE['total_generations'] = self.max_generations
+
+        self.data = ScheduleData(self.sections)
+
+        if not self.data.offerings:
+            GENERATION_STATE['running'] = False
+            return None
+
+        if not self.data.time_slots:
+            GENERATION_STATE['running'] = False
+            return None
+
+        population = Population(POPULATION_SIZE, self.data)
+        population.schedules.sort(key=lambda s: s.fitness, reverse=True)
+
+        ga = GeneticAlgorithm()
+        self.best_schedule = population.schedules[0]
+
+        while (self.best_schedule.fitness != 1.0 and
+               GENERATION_STATE['generation_num'] < self.max_generations):
+
+            if GENERATION_STATE['terminate']:
+                break
+
+            population = ga.evolve(population)
+            population.schedules.sort(key=lambda s: s.fitness, reverse=True)
+            self.best_schedule = population.schedules[0]
+
+            GENERATION_STATE['generation_num'] += 1
+            GENERATION_STATE['fitness'] = self.best_schedule.fitness
+
+        GENERATION_STATE['running'] = False
+        return self.best_schedule
+
+    def save_results(self):
+        """Save the best schedule as Timetable + TimetableEntry objects."""
+        if not self.best_schedule:
+            return []
+
+        timetables = {}
+        academic_year = None
+        for section in self.sections:
+            academic_year = section.academic_year
+            # Delete any existing draft timetable for this section
+            Timetable.objects.filter(
+                section=section,
+                academic_year=academic_year,
+                status='DRAFT',
+            ).delete()
+
+            tt = Timetable.objects.create(
+                section=section,
+                academic_year=academic_year,
+                status='DRAFT',
+                fitness_score=self.best_schedule.fitness,
+                generations_run=GENERATION_STATE['generation_num'],
+            )
+            timetables[section.id] = tt
+
+        # Create entries
+        entries = []
+        for cls in self.best_schedule.classes:
+            tt = timetables.get(cls.section.id)
+            if not tt or not cls.time_slot:
+                continue
+
+            entry = TimetableEntry(
+                timetable=tt,
+                course_offering=cls.offering,
+                time_slot=cls.time_slot,
+                room=cls.room,
+                faculty=cls.faculty,
+                entry_type=cls.entry_type,
+                duration_slots=cls.duration_slots,
+            )
+            entries.append(entry)
+
+        TimetableEntry.objects.bulk_create(entries)
+        return list(timetables.values())
+
+
+# ──────────────────────────────────────────────────────────────
+# Conflict Checker
+# ──────────────────────────────────────────────────────────────
+
+class ConflictChecker:
+    """Analyzes existing timetables for conflicts."""
+
+    @staticmethod
+    def check_faculty_conflicts(academic_year=None):
+        """Find faculty double-bookings across published timetables."""
+        filters = {'timetable__status__in': ['DRAFT', 'PUBLISHED']}
+        if academic_year:
+            filters['timetable__academic_year'] = academic_year
+
+        entries = TimetableEntry.objects.filter(
+            **filters
+        ).select_related(
+            'faculty', 'time_slot', 'timetable__section',
+            'course_offering__subject'
+        ).exclude(faculty=None)
+
+        # Group by (faculty, day, slot_number)
+        grouped = defaultdict(list)
+        for entry in entries:
+            key = (entry.faculty_id, entry.time_slot.day, entry.time_slot.slot_number)
+            grouped[key].append(entry)
+
+        conflicts = []
+        for key, entries_group in grouped.items():
+            if len(entries_group) > 1:
+                conflicts.append({
+                    'type': 'faculty',
+                    'faculty': entries_group[0].faculty,
+                    'day': entries_group[0].time_slot.get_day_display(),
+                    'slot': entries_group[0].time_slot,
+                    'entries': entries_group,
+                })
+        return conflicts
+
+    @staticmethod
+    def check_room_conflicts(academic_year=None):
+        """Find room double-bookings."""
+        filters = {'timetable__status__in': ['DRAFT', 'PUBLISHED']}
+        if academic_year:
+            filters['timetable__academic_year'] = academic_year
+
+        entries = TimetableEntry.objects.filter(
+            **filters
+        ).select_related(
+            'room', 'time_slot', 'timetable__section',
+            'course_offering__subject'
+        ).exclude(room=None)
+
+        grouped = defaultdict(list)
+        for entry in entries:
+            key = (entry.room_id, entry.time_slot.day, entry.time_slot.slot_number)
+            grouped[key].append(entry)
+
+        conflicts = []
+        for key, entries_group in grouped.items():
+            if len(entries_group) > 1:
+                conflicts.append({
+                    'type': 'room',
+                    'room': entries_group[0].room,
+                    'day': entries_group[0].time_slot.get_day_display(),
+                    'slot': entries_group[0].time_slot,
+                    'entries': entries_group,
+                })
+        return conflicts
+
+    @staticmethod
+    def get_all_conflicts(academic_year=None):
+        """Get all conflicts as a summary dict."""
+        faculty = ConflictChecker.check_faculty_conflicts(academic_year)
+        room = ConflictChecker.check_room_conflicts(academic_year)
+        return {
+            'faculty': faculty,
+            'room': room,
+            'total': len(faculty) + len(room),
+        }

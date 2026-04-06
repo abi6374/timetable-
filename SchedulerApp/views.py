@@ -1,508 +1,753 @@
-from django.http.response import HttpResponse
-from django.shortcuts import render, redirect
-from django.http import JsonResponse
+"""
+Views for the Timetable Management System.
+Organized by feature area with role-based access control.
+"""
+from collections import defaultdict, OrderedDict
+from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
-from .models import *
-from .forms import *
-from collections import defaultdict
-import random
-
-POPULATION_SIZE = 30
-NUMB_OF_ELITE_SCHEDULES = 2
-TOURNAMENT_SELECTION_SIZE = 8
-MUTATION_RATE = 0.05
-VARS = {'generationNum': 0,
-        'terminateGens': False}
-
-
-class Population:
-    def __init__(self, size):
-        self._size = size
-        self._data = data
-        self._schedules = [Schedule().initialize() for i in range(size)]
-
-    def getSchedules(self):
-        return self._schedules
+from django.contrib import messages
+from django.http import JsonResponse
+from .models import (
+    Department, Program, AcademicYear, Room, TimeSlot,
+    Faculty, Subject, Section, CourseOffering,
+    Timetable, TimetableEntry, UserProfile,
+    DAYS_OF_WEEK, YEAR_CHOICES,
+)
+from .forms import (
+    DepartmentForm, ProgramForm, AcademicYearForm, RoomForm,
+    TimeSlotForm, FacultyForm, SubjectForm, SectionForm,
+    CourseOfferingForm, UserProfileForm, TimetableGenerateForm,
+)
+from .decorators import (
+    role_required, admin_required, management_required, staff_required,
+    get_user_profile,
+)
+from .services import TimetableGenerator, ConflictChecker, GENERATION_STATE
 
 
-class Data:
-    def __init__(self):
-        self._rooms = Room.objects.all()
-        self._meetingTimes = MeetingTime.objects.all()
-        self._instructors = Instructor.objects.all()
-        self._courses = Course.objects.all()
-        self._depts = Department.objects.all()
-        self._sections = Section.objects.all()
+# ──────────────────────────────────────────────────────────────
+# Dashboard
+# ──────────────────────────────────────────────────────────────
 
-    def get_rooms(self):
-        return self._rooms
+def dashboard(request):
+    """Role-aware dashboard with summary stats and quick actions."""
+    profile = get_user_profile(request.user) if request.user.is_authenticated else None
 
-    def get_instructors(self):
-        return self._instructors
+    # Stats for admin/staff
+    stats = {}
+    conflicts = {'total': 0}
+    recent_timetables = []
 
-    def get_courses(self):
-        return self._courses
-
-    def get_depts(self):
-        return self._depts
-
-    def get_meetingTimes(self):
-        return self._meetingTimes
-
-    def get_sections(self):
-        return self._sections
-
-
-class Class:
-    def __init__(self, dept, section, course):
-        self.department = dept
-        self.course = course
-        self.instructor = None
-        self.meeting_time = None
-        self.room = None
-        self.section = section
-
-    def get_id(self):
-        return self.section_id
-
-    def get_dept(self):
-        return self.department
-
-    def get_course(self):
-        return self.course
-
-    def get_instructor(self):
-        return self.instructor
-
-    def get_meetingTime(self):
-        return self.meeting_time
-
-    def get_room(self):
-        return self.room
-
-    def set_instructor(self, instructor):
-        self.instructor = instructor
-
-    def set_meetingTime(self, meetingTime):
-        self.meeting_time = meetingTime
-
-    def set_room(self, room):
-        self.room = room
-
-
-class Schedule:
-    def __init__(self):
-        self._data = data
-        self._classes = []
-        self._numberOfConflicts = 0
-        self._fitness = -1
-        self._isFitnessChanged = True
-
-    def getClasses(self):
-        self._isFitnessChanged = True
-        return self._classes
-
-    def getNumbOfConflicts(self):
-        return self._numberOfConflicts
-
-    def getFitness(self):
-        if self._isFitnessChanged:
-            self._fitness = self.calculateFitness()
-            self._isFitnessChanged = False
-        return self._fitness
-
-    def addCourse(self, data, course, courses, dept, section):
-        newClass = Class(dept, section.section_id, course)
-
-        newClass.set_meetingTime(
-            data.get_meetingTimes()[random.randrange(0, len(data.get_meetingTimes()))])
-
-        newClass.set_room(
-            data.get_rooms()[random.randrange(0, len(data.get_rooms()))])
-
-        
+    if request.user.is_authenticated:
+        stats = {
+            'departments': Department.objects.count(),
+            'programs': Program.objects.count(),
+            'faculty': Faculty.objects.count(),
+            'subjects': Subject.objects.count(),
+            'sections': Section.objects.count(),
+            'rooms': Room.objects.count(),
+            'timetables': Timetable.objects.count(),
+            'offerings': CourseOffering.objects.count(),
+        }
         try:
-            assignment = SectionCourseAssignment.objects.get(
-                section__section_id=section.section_id, course=course
-            )
-            crs_inst = list(assignment.instructors.all())
-        except SectionCourseAssignment.DoesNotExist:
-            crs_inst = list(course.instructors.all())
+            conflicts = ConflictChecker.get_all_conflicts()
+        except Exception:
+            conflicts = {'total': 0}
 
-        newClass.set_instructor(crs_inst[random.randrange(0, len(crs_inst))])
-        self._classes.append(newClass)
+        recent_timetables = Timetable.objects.select_related(
+            'section__program', 'section__department', 'academic_year'
+        ).order_by('-generated_at')[:5]
 
-    def initialize(self):
-        sections = Section.objects.all()
-        for section in sections:
-            dept = section.department
-            n = section.num_class_in_week
-
-            if n > len(data.get_meetingTimes()):
-                n = len(data.get_meetingTimes())
-
-            courses = dept.courses.all()
-            for course in courses:
-                for i in range(n // len(courses)):
-                    self.addCourse(data, course, courses, dept, section)
-
-            for course in courses.order_by('?')[:(n % len(courses))]:
-                self.addCourse(data, course, courses, dept, section)
-
-        return self
-
-    def calculateFitness(self):
-        self._numberOfConflicts = 0
-        classes = self.getClasses()
-
-        for i in range(len(classes)):
-            # Seating capacity less them course student
-            if classes[i].room.seating_capacity < int(classes[i].course.max_numb_students):
-                self._numberOfConflicts += 1
-
-            # print(classes[i].course.course_name, classes[i].meeting_time, classes[i].section, classes[i].room, classes[i].instructor)
-
-            for j in range(i + 1, len(classes)):
-                # Teacher with lectures in different sections at same time
-                if (classes[i].section != classes[j].section and \
-                    classes[i].meeting_time == classes[j].meeting_time and \
-                    classes[i].instructor == classes[j].instructor):
-                    self._numberOfConflicts += 1
-
-                # Duplicate time in a department (same section, same time slot)
-                if (classes[i].section == classes[j].section and \
-                    classes[i].meeting_time == classes[j].meeting_time):
-                    self._numberOfConflicts += 1
-
-        return 1 / (self._numberOfConflicts + 1)
+    return render(request, 'dashboard.html', {
+        'stats': stats,
+        'conflicts': conflicts,
+        'recent_timetables': recent_timetables,
+        'profile': profile,
+    })
 
 
-class GeneticAlgorithm:
-    def evolve(self, population):
-        return self._mutatePopulation(self._crossoverPopulation(population))
+# ──────────────────────────────────────────────────────────────
+# Timetable Generation & Viewing
+# ──────────────────────────────────────────────────────────────
 
-    def _crossoverPopulation(self, popula):
-        crossoverPopula = Population(0)
-        for i in range(NUMB_OF_ELITE_SCHEDULES):
-            crossoverPopula.getSchedules().append(popula.getSchedules()[i])
+@login_required
+@management_required
+def timetable_generate(request):
+    """Generate timetables for selected sections."""
+    if request.method == 'POST':
+        form = TimetableGenerateForm(request.POST)
+        if form.is_valid():
+            sections = form.cleaned_data['sections']
+            max_gens = form.cleaned_data['max_generations']
 
-        for i in range(NUMB_OF_ELITE_SCHEDULES, POPULATION_SIZE):
-            scheduleX = self._tournamentPopulation(popula)
-            scheduleY = self._tournamentPopulation(popula)
+            generator = TimetableGenerator(sections, max_gens)
+            schedule = generator.generate()
 
-            crossoverPopula.getSchedules().append(
-                self._crossoverSchedule(scheduleX, scheduleY))
-
-        return crossoverPopula
-
-    def _mutatePopulation(self, population):
-        for i in range(NUMB_OF_ELITE_SCHEDULES, POPULATION_SIZE):
-            self._mutateSchedule(population.getSchedules()[i])
-        return population
-
-    def _crossoverSchedule(self, scheduleX, scheduleY):
-        crossoverSchedule = Schedule().initialize()
-        for i in range(0, len(crossoverSchedule.getClasses())):
-            if random.random() > 0.5:
-                crossoverSchedule.getClasses()[i] = scheduleX.getClasses()[i]
+            if schedule:
+                timetables = generator.save_results()
+                messages.success(
+                    request,
+                    f'Timetable generated successfully! '
+                    f'Fitness: {schedule.fitness:.2%}, '
+                    f'Conflicts: {schedule.conflicts}, '
+                    f'Generations: {GENERATION_STATE["generation_num"]}'
+                )
+                if timetables:
+                    return redirect('timetable_view', pk=timetables[0].id)
             else:
-                crossoverSchedule.getClasses()[i] = scheduleY.getClasses()[i]
-        return crossoverSchedule
+                messages.error(
+                    request,
+                    'Could not generate timetable. Ensure time slots and '
+                    'course offerings are configured.'
+                )
+            return redirect('timetable_list')
+    else:
+        form = TimetableGenerateForm()
 
-    def _mutateSchedule(self, mutateSchedule):
-        schedule = Schedule().initialize()
-        for i in range(len(mutateSchedule.getClasses())):
-            if MUTATION_RATE > random.random():
-                mutateSchedule.getClasses()[i] = schedule.getClasses()[i]
-        return mutateSchedule
-
-    def _tournamentPopulation(self, popula):
-        tournamentPopula = Population(0)
-
-        for i in range(0, TOURNAMENT_SELECTION_SIZE):
-            tournamentPopula.getSchedules().append(
-                popula.getSchedules()[random.randrange(0, POPULATION_SIZE)])
-
-        # tournamentPopula.getSchedules().sort(key=lambda x: x.getFitness(),reverse=True)
-        # return tournamentPopula
-        return max(tournamentPopula.getSchedules(), key=lambda x: x.getFitness())
-
-
-
-def context_manager(schedule):
-    classes = schedule.getClasses()
-    context = []
-    for i in range(len(classes)):
-        clas = {}
-        clas['section'] = classes[i].section_id
-        clas['dept'] = classes[i].department.dept_name
-        clas['course'] = f'{classes[i].course.course_name} ({classes[i].course.course_number} {classes[i].course.max_numb_students})'
-        clas['room'] = f'{classes[i].room.r_number} ({classes[i].room.seating_capacity})'
-        clas['instructor'] = f'{classes[i].instructor.name} ({classes[i].instructor.uid})'
-        clas['meeting_time'] = [
-            classes[i].meeting_time.pid,
-            classes[i].meeting_time.day,
-            classes[i].meeting_time.time
-        ]
-        context.append(clas)
-    return context
-
-
-def apiGenNum(request):
-    return JsonResponse({'genNum': VARS['generationNum']})
-
-def apiterminateGens(request):
-    VARS['terminateGens'] = True
-    return redirect('home')
-
+    return render(request, 'timetable_generate.html', {'form': form})
 
 
 @login_required
-def timetable(request):
-    global data
-    data = Data()
-    population = Population(POPULATION_SIZE)
-    VARS['generationNum'] = 0
-    VARS['terminateGens'] = False
-    population.getSchedules().sort(key=lambda x: x.getFitness(), reverse=True)
-    geneticAlgorithm = GeneticAlgorithm()
-    schedule = population.getSchedules()[0]
+def timetable_list(request):
+    """List all timetables with filters."""
+    timetables = Timetable.objects.select_related(
+        'section__program', 'section__department', 'academic_year'
+    ).order_by('-generated_at')
 
-    while (schedule.getFitness() != 1.0) and (VARS['generationNum'] < 200):
-        if VARS['terminateGens']:
-            return HttpResponse('')
+    # Filters
+    year = request.GET.get('year')
+    department = request.GET.get('department')
+    semester = request.GET.get('semester')
+    status = request.GET.get('status')
 
-        population = geneticAlgorithm.evolve(population)
-        population.getSchedules().sort(key=lambda x: x.getFitness(), reverse=True)
-        schedule = population.getSchedules()[0]
-        VARS['generationNum'] += 1
+    if year:
+        timetables = timetables.filter(section__year_of_study=year)
+    if department:
+        timetables = timetables.filter(section__department_id=department)
+    if semester:
+        timetables = timetables.filter(section__semester=semester)
+    if status:
+        timetables = timetables.filter(status=status)
 
-        # for c in schedule.getClasses():
-        #     print(c.course.course_name, c.meeting_time)
-        print(f'\n> Generation #{VARS["generationNum"]}, Fitness: {schedule.getFitness()}')
-
-    return render(
-        request, 'timetable.html', {
-            'schedule': schedule.getClasses(),
-            'sections': data.get_sections(),
-            'times': data.get_meetingTimes(),
-            'timeSlots': TIME_SLOTS,
-            'weekDays': DAYS_OF_WEEK
-        })
-
-
-'''
-Page Views
-'''
-
-def home(request):
-    return render(request, 'index.html', {})
+    return render(request, 'timetable_list.html', {
+        'timetables': timetables,
+        'departments': Department.objects.all(),
+        'years': YEAR_CHOICES,
+        'filter_year': year,
+        'filter_department': department,
+        'filter_semester': semester,
+        'filter_status': status,
+    })
 
 
 @login_required
-def instructorAdd(request):
-    form = InstructorForm(request.POST or None)
-    if request.method == 'POST':
-        if form.is_valid():
-            form.save()
-            return redirect('instructorAdd')
-    context = {'form': form}
-    return render(request, 'instructorAdd.html', context)
+def timetable_view(request, pk):
+    """View a single section's timetable as a grid."""
+    timetable = get_object_or_404(
+        Timetable.objects.select_related(
+            'section__program', 'section__department', 'academic_year'
+        ),
+        pk=pk
+    )
+
+    entries = TimetableEntry.objects.filter(
+        timetable=timetable
+    ).select_related(
+        'course_offering__subject', 'time_slot', 'room', 'faculty'
+    ).order_by('time_slot__day', 'time_slot__slot_number')
+
+    # Build grid data: grid[day][slot_number] = entry
+    grid = _build_timetable_grid(entries)
+    days = [d for d in DAYS_OF_WEEK if d[0] in grid]
+    slots = TimeSlot.objects.filter(
+        slot_type__in=['REGULAR', 'LAB']
+    ).values(
+        'slot_number', 'start_time', 'end_time'
+    ).distinct().order_by('slot_number')
+
+    # Deduplicate slots by slot_number (take first occurrence)
+    seen = set()
+    unique_slots = []
+    for s in slots:
+        if s['slot_number'] not in seen:
+            seen.add(s['slot_number'])
+            unique_slots.append(s)
+
+    return render(request, 'timetable_view.html', {
+        'timetable': timetable,
+        'entries': entries,
+        'grid': grid,
+        'days': days,
+        'slots': unique_slots,
+    })
 
 
 @login_required
-def instructorEdit(request):
-    context = {'instructors': Instructor.objects.all()}
-    return render(request, 'instructorEdit.html', context)
+@management_required
+def timetable_publish(request, pk):
+    """Publish or archive a timetable."""
+    timetable = get_object_or_404(Timetable, pk=pk)
+    action = request.POST.get('action', 'publish')
+
+    if action == 'publish':
+        # Unpublish any other published timetable for same section/year
+        Timetable.objects.filter(
+            section=timetable.section,
+            academic_year=timetable.academic_year,
+            status='PUBLISHED',
+        ).exclude(pk=pk).update(status='ARCHIVED')
+        timetable.status = 'PUBLISHED'
+        messages.success(request, 'Timetable published successfully.')
+    elif action == 'archive':
+        timetable.status = 'ARCHIVED'
+        messages.info(request, 'Timetable archived.')
+    elif action == 'delete':
+        timetable.delete()
+        messages.info(request, 'Timetable deleted.')
+        return redirect('timetable_list')
+
+    timetable.save()
+    return redirect('timetable_view', pk=pk)
 
 
-@login_required
-def instructorDelete(request, pk):
-    inst = Instructor.objects.filter(pk=pk)
-    if request.method == 'POST':
-        inst.delete()
-        return redirect('instructorEdit')
-
-
-@login_required
-def roomAdd(request):
-    form = RoomForm(request.POST or None)
-    if request.method == 'POST':
-        if form.is_valid():
-            form.save()
-            return redirect('roomAdd')
-    context = {'form': form}
-    return render(request, 'roomAdd.html', context)
-
-
-@login_required
-def roomEdit(request):
-    context = {'rooms': Room.objects.all()}
-    return render(request, 'roomEdit.html', context)
-
-
-@login_required
-def roomDelete(request, pk):
-    rm = Room.objects.filter(pk=pk)
-    if request.method == 'POST':
-        rm.delete()
-        return redirect('roomEdit')
-
+# ──────────────────────────────────────────────────────────────
+# Master Timetable
+# ──────────────────────────────────────────────────────────────
 
 @login_required
-def meetingTimeAdd(request):
-    form = MeetingTimeForm(request.POST or None)
-    if request.method == 'POST':
-        if form.is_valid():
-            form.save()
-            return redirect('meetingTimeAdd')
-        else:
-            print('Invalid')
-    context = {'form': form}
-    return render(request, 'meetingTimeAdd.html', context)
+@staff_required
+def master_timetable(request):
+    """Consolidated master timetable view with tabs."""
+    view_type = request.GET.get('view', 'section')
+    department_id = request.GET.get('department')
+    year = request.GET.get('year')
+    semester = request.GET.get('semester')
 
+    filters = {'timetable__status__in': ['DRAFT', 'PUBLISHED']}
+    if department_id:
+        filters['timetable__section__department_id'] = department_id
+    if year:
+        filters['timetable__section__year_of_study'] = year
+    if semester:
+        filters['timetable__section__semester'] = semester
+
+    entries = TimetableEntry.objects.filter(
+        **filters
+    ).select_related(
+        'course_offering__subject', 'time_slot', 'room', 'faculty',
+        'timetable__section__program', 'timetable__section__department'
+    ).order_by('time_slot__day', 'time_slot__slot_number')
+
+    context = {
+        'view_type': view_type,
+        'departments': Department.objects.all(),
+        'years': YEAR_CHOICES,
+        'filter_department': department_id,
+        'filter_year': year,
+        'filter_semester': semester,
+    }
+
+    slots = TimeSlot.objects.filter(
+        slot_type__in=['REGULAR', 'LAB']
+    ).values(
+        'slot_number', 'start_time', 'end_time'
+    ).distinct().order_by('slot_number')
+
+    seen = set()
+    unique_slots = []
+    for s in slots:
+        if s['slot_number'] not in seen:
+            seen.add(s['slot_number'])
+            unique_slots.append(s)
+    context['slots'] = unique_slots
+    context['days'] = DAYS_OF_WEEK
+
+    if view_type == 'section':
+        # Group by section
+        sections_data = {}
+        for entry in entries:
+            sec = entry.timetable.section
+            if sec.id not in sections_data:
+                sections_data[sec.id] = {
+                    'section': sec,
+                    'entries': [],
+                }
+            sections_data[sec.id]['entries'].append(entry)
+
+        for sec_id in sections_data:
+            sections_data[sec_id]['grid'] = _build_timetable_grid(
+                sections_data[sec_id]['entries']
+            )
+        context['sections_data'] = sections_data
+
+    elif view_type == 'faculty':
+        # Group by faculty
+        faculty_data = {}
+        for entry in entries:
+            if not entry.faculty:
+                continue
+            fac = entry.faculty
+            if fac.id not in faculty_data:
+                faculty_data[fac.id] = {
+                    'faculty': fac,
+                    'entries': [],
+                }
+            faculty_data[fac.id]['entries'].append(entry)
+
+        for fac_id in faculty_data:
+            faculty_data[fac_id]['grid'] = _build_timetable_grid(
+                faculty_data[fac_id]['entries'], include_section=True
+            )
+        context['faculty_data'] = faculty_data
+
+    elif view_type == 'room':
+        # Group by room
+        room_data = {}
+        for entry in entries:
+            if not entry.room:
+                continue
+            rm = entry.room
+            if rm.id not in room_data:
+                room_data[rm.id] = {
+                    'room': rm,
+                    'entries': [],
+                }
+            room_data[rm.id]['entries'].append(entry)
+
+        for rm_id in room_data:
+            room_data[rm_id]['grid'] = _build_timetable_grid(
+                room_data[rm_id]['entries'], include_section=True
+            )
+        context['room_data'] = room_data
+
+    # Conflicts
+    try:
+        context['conflicts'] = ConflictChecker.get_all_conflicts()
+    except Exception:
+        context['conflicts'] = {'total': 0}
+
+    return render(request, 'master_timetable.html', context)
+
+
+# ──────────────────────────────────────────────────────────────
+# Helper: build timetable grid
+# ──────────────────────────────────────────────────────────────
+
+def _build_timetable_grid(entries, include_section=False):
+    """Build a dict: grid[day_code][slot_number] = entry_info.
+
+    Multi-slot entries (labs) are expanded so that continuation slots
+    also contain cell data instead of appearing empty.
+    """
+    grid = OrderedDict()
+    day_order = [d[0] for d in DAYS_OF_WEEK]
+
+    for day_code in day_order:
+        grid[day_code] = {}
+
+    for entry in entries:
+        day = entry.time_slot.day
+        slot_num = entry.time_slot.slot_number
+        if day not in grid:
+            grid[day] = {}
+
+        info = {
+            'entry': entry,
+            'subject_short': entry.course_offering.subject.short_name,
+            'subject_name': entry.course_offering.subject.name,
+            'subject_code': entry.course_offering.subject.code,
+            'subject_type': entry.course_offering.subject.subject_type,
+            'faculty_name': entry.faculty.display_name if entry.faculty else '–',
+            'room': str(entry.room) if entry.room else '–',
+            'entry_type': entry.entry_type,
+            'duration': entry.duration_slots,
+        }
+        if include_section:
+            info['section'] = entry.timetable.section.label
+
+        grid[day][slot_num] = info
+
+        # Expand multi-slot entries (labs) into continuation cells
+        if entry.duration_slots > 1:
+            for offset in range(1, entry.duration_slots):
+                cont_slot = slot_num + offset
+                # Only fill if the cell is not already occupied
+                if cont_slot not in grid[day]:
+                    cont_info = dict(info)
+                    cont_info['is_continuation'] = True
+                    grid[day][cont_slot] = cont_info
+
+    return grid
+
+
+# ──────────────────────────────────────────────────────────────
+# CRUD: Departments
+# ──────────────────────────────────────────────────────────────
 
 @login_required
-def meetingTimeEdit(request):
-    context = {'meeting_times': MeetingTime.objects.all()}
-    return render(request, 'meetingTimeEdit.html', context)
-
-
-@login_required
-def meetingTimeDelete(request, pk):
-    mt = MeetingTime.objects.filter(pk=pk)
-    if request.method == 'POST':
-        mt.delete()
-        return redirect('meetingTimeEdit')
-
-
-@login_required
-def courseAdd(request):
-    form = CourseForm(request.POST or None)
-    if request.method == 'POST':
-        if form.is_valid():
-            form.save()
-            return redirect('courseAdd')
-        else:
-            print('Invalid')
-    context = {'form': form}
-    return render(request, 'courseAdd.html', context)
-
-
-@login_required
-def courseEdit(request):
-    instructor = defaultdict(list)
-    for course in Course.instructors.through.objects.all():
-        course_number = course.course_id
-        instructor_name = Instructor.objects.filter(
-            id=course.instructor_id).values('name')[0]['name']
-        instructor[course_number].append(instructor_name)
-
-    context = {'courses': Course.objects.all(), 'instructor': instructor}
-    return render(request, 'courseEdit.html', context)
-
-
-@login_required
-def courseDelete(request, pk):
-    crs = Course.objects.filter(pk=pk)
-    if request.method == 'POST':
-        crs.delete()
-        return redirect('courseEdit')
-
-
-@login_required
-def departmentAdd(request):
+@admin_required
+def department_list(request):
     form = DepartmentForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Department added successfully.')
+        return redirect('department_list')
+
+    departments = Department.objects.prefetch_related('programs').all()
+    return render(request, 'department_list.html', {
+        'form': form,
+        'departments': departments,
+    })
+
+
+@login_required
+@admin_required
+def department_delete(request, pk):
     if request.method == 'POST':
-        if form.is_valid():
-            form.save()
-            return redirect('departmentAdd')
-    context = {'form': form}
-    return render(request, 'departmentAdd.html', context)
+        Department.objects.filter(pk=pk).delete()
+        messages.success(request, 'Department deleted.')
+    return redirect('department_list')
+
+
+# ──────────────────────────────────────────────────────────────
+# CRUD: Programs
+# ──────────────────────────────────────────────────────────────
+
+@login_required
+@admin_required
+def program_list(request):
+    form = ProgramForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Program added successfully.')
+        return redirect('program_list')
+
+    programs = Program.objects.select_related('department').all()
+    return render(request, 'program_list.html', {
+        'form': form,
+        'programs': programs,
+    })
 
 
 @login_required
-def departmentEdit(request):
-    course = defaultdict(list)
-    for dept in Department.courses.through.objects.all():
-        dept_name = Department.objects.filter(
-            id=dept.department_id).values('dept_name')[0]['dept_name']
-        course_name = Course.objects.filter(
-            course_number=dept.course_id).values(
-                'course_name')[0]['course_name']
-        course[dept_name].append(course_name)
-
-    context = {'departments': Department.objects.all(), 'course': course}
-    return render(request, 'departmentEdit.html', context)
-
-
-@login_required
-def departmentDelete(request, pk):
-    dept = Department.objects.filter(pk=pk)
+@admin_required
+def program_delete(request, pk):
     if request.method == 'POST':
-        dept.delete()
-        return redirect('departmentEdit')
+        Program.objects.filter(pk=pk).delete()
+        messages.success(request, 'Program deleted.')
+    return redirect('program_list')
+
+
+# ──────────────────────────────────────────────────────────────
+# CRUD: Academic Years
+# ──────────────────────────────────────────────────────────────
+
+@login_required
+@admin_required
+def academic_year_list(request):
+    form = AcademicYearForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Academic year added successfully.')
+        return redirect('academic_year_list')
+
+    years = AcademicYear.objects.all()
+    return render(request, 'academic_year_list.html', {
+        'form': form,
+        'years': years,
+    })
 
 
 @login_required
-def sectionAdd(request):
+@admin_required
+def academic_year_delete(request, pk):
+    if request.method == 'POST':
+        AcademicYear.objects.filter(pk=pk).delete()
+        messages.success(request, 'Academic year deleted.')
+    return redirect('academic_year_list')
+
+
+# ──────────────────────────────────────────────────────────────
+# CRUD: Rooms
+# ──────────────────────────────────────────────────────────────
+
+@login_required
+@management_required
+def room_list(request):
+    form = RoomForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Room added successfully.')
+        return redirect('room_list')
+
+    rooms = Room.objects.all()
+    return render(request, 'room_list.html', {
+        'form': form,
+        'rooms': rooms,
+    })
+
+
+@login_required
+@management_required
+def room_delete(request, pk):
+    if request.method == 'POST':
+        Room.objects.filter(pk=pk).delete()
+        messages.success(request, 'Room deleted.')
+    return redirect('room_list')
+
+
+# ──────────────────────────────────────────────────────────────
+# CRUD: Time Slots
+# ──────────────────────────────────────────────────────────────
+
+@login_required
+@admin_required
+def timeslot_list(request):
+    form = TimeSlotForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Time slot added successfully.')
+        return redirect('timeslot_list')
+
+    # Group slots by day for visual display
+    slots_by_day = OrderedDict()
+    for day_code, day_name in DAYS_OF_WEEK:
+        slots_by_day[day_name] = TimeSlot.objects.filter(day=day_code).order_by('slot_number')
+
+    return render(request, 'timeslot_list.html', {
+        'form': form,
+        'slots_by_day': slots_by_day,
+        'all_slots': TimeSlot.objects.all(),
+    })
+
+
+@login_required
+@admin_required
+def timeslot_delete(request, pk):
+    if request.method == 'POST':
+        TimeSlot.objects.filter(pk=pk).delete()
+        messages.success(request, 'Time slot deleted.')
+    return redirect('timeslot_list')
+
+
+# ──────────────────────────────────────────────────────────────
+# CRUD: Faculty
+# ──────────────────────────────────────────────────────────────
+
+@login_required
+@management_required
+def faculty_list(request):
+    form = FacultyForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Faculty member added successfully.')
+        return redirect('faculty_list')
+
+    faculty = Faculty.objects.select_related('department').all()
+
+    # Filter by department
+    dept_filter = request.GET.get('department')
+    if dept_filter:
+        faculty = faculty.filter(department_id=dept_filter)
+
+    return render(request, 'faculty_list.html', {
+        'form': form,
+        'faculty_members': faculty,
+        'departments': Department.objects.all(),
+        'filter_department': dept_filter,
+    })
+
+
+@login_required
+@management_required
+def faculty_delete(request, pk):
+    if request.method == 'POST':
+        Faculty.objects.filter(pk=pk).delete()
+        messages.success(request, 'Faculty member deleted.')
+    return redirect('faculty_list')
+
+
+# ──────────────────────────────────────────────────────────────
+# CRUD: Subjects
+# ──────────────────────────────────────────────────────────────
+
+@login_required
+@management_required
+def subject_list(request):
+    form = SubjectForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Subject added successfully.')
+        return redirect('subject_list')
+
+    subjects = Subject.objects.all()
+
+    type_filter = request.GET.get('type')
+    if type_filter:
+        subjects = subjects.filter(subject_type=type_filter)
+
+    return render(request, 'subject_list.html', {
+        'form': form,
+        'subjects': subjects,
+        'filter_type': type_filter,
+    })
+
+
+@login_required
+@management_required
+def subject_delete(request, pk):
+    if request.method == 'POST':
+        Subject.objects.filter(pk=pk).delete()
+        messages.success(request, 'Subject deleted.')
+    return redirect('subject_list')
+
+
+# ──────────────────────────────────────────────────────────────
+# CRUD: Sections
+# ──────────────────────────────────────────────────────────────
+
+@login_required
+@management_required
+def section_list(request):
     form = SectionForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Section added successfully.')
+        return redirect('section_list')
+
+    sections = Section.objects.select_related(
+        'department', 'program', 'academic_year'
+    ).all()
+
+    year_filter = request.GET.get('year')
+    dept_filter = request.GET.get('department')
+    if year_filter:
+        sections = sections.filter(year_of_study=year_filter)
+    if dept_filter:
+        sections = sections.filter(department_id=dept_filter)
+
+    return render(request, 'section_list.html', {
+        'form': form,
+        'sections': sections,
+        'departments': Department.objects.all(),
+        'years': YEAR_CHOICES,
+        'filter_year': year_filter,
+        'filter_department': dept_filter,
+    })
+
+
+@login_required
+@management_required
+def section_delete(request, pk):
     if request.method == 'POST':
-        if form.is_valid():
-            form.save()
-            return redirect('sectionAdd')
-    context = {'form': form}
-    return render(request, 'sectionAdd.html', context)
+        Section.objects.filter(pk=pk).delete()
+        messages.success(request, 'Section deleted.')
+    return redirect('section_list')
+
+
+# ──────────────────────────────────────────────────────────────
+# CRUD: Course Offerings
+# ──────────────────────────────────────────────────────────────
+
+@login_required
+@management_required
+def offering_list(request):
+    form = CourseOfferingForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Course offering added successfully.')
+        return redirect('offering_list')
+
+    offerings = CourseOffering.objects.select_related(
+        'subject', 'section__program', 'section__department'
+    ).prefetch_related('faculty').all()
+
+    year_filter = request.GET.get('year')
+    dept_filter = request.GET.get('department')
+    if year_filter:
+        offerings = offerings.filter(section__year_of_study=year_filter)
+    if dept_filter:
+        offerings = offerings.filter(section__department_id=dept_filter)
+
+    return render(request, 'offering_list.html', {
+        'form': form,
+        'offerings': offerings,
+        'departments': Department.objects.all(),
+        'years': YEAR_CHOICES,
+        'filter_year': year_filter,
+        'filter_department': dept_filter,
+    })
 
 
 @login_required
-def sectionEdit(request):
-    context = {'sections': Section.objects.all()}
-    return render(request, 'sectionEdit.html', context)
-
-
-@login_required
-def sectionDelete(request, pk):
-    sec = Section.objects.filter(pk=pk)
+@management_required
+def offering_delete(request, pk):
     if request.method == 'POST':
-        sec.delete()
-        return redirect('sectionEdit')
+        CourseOffering.objects.filter(pk=pk).delete()
+        messages.success(request, 'Course offering deleted.')
+    return redirect('offering_list')
+
+
+# ──────────────────────────────────────────────────────────────
+# User Management
+# ──────────────────────────────────────────────────────────────
+
+@login_required
+@admin_required
+def user_list(request):
+    profiles = UserProfile.objects.select_related(
+        'user', 'department'
+    ).order_by('role', 'user__username')
+
+    return render(request, 'user_list.html', {
+        'profiles': profiles,
+    })
 
 
 @login_required
-def assignmentAdd(request):
-    form = SectionCourseAssignmentForm(request.POST or None)
-    if request.method == 'POST':
-        if form.is_valid():
-            form.save()
-            return redirect('assignmentEdit')
-    context = {'form': form}
-    return render(request, 'assignmentAdd.html', context)
+@admin_required
+def user_role_edit(request, pk):
+    profile = get_object_or_404(UserProfile, pk=pk)
+    form = UserProfileForm(request.POST or None, instance=profile)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, f'Role updated for {profile.user.username}.')
+        return redirect('user_list')
+
+    return render(request, 'user_role_edit.html', {
+        'form': form,
+        'profile': profile,
+    })
 
 
-@login_required
-def assignmentEdit(request):
-    assignments = SectionCourseAssignment.objects.select_related('section', 'course').prefetch_related('instructors').all()
-    context = {'assignments': assignments}
-    return render(request, 'assignmentEdit.html', context)
+# ──────────────────────────────────────────────────────────────
+# API Endpoints
+# ──────────────────────────────────────────────────────────────
+
+def api_gen_progress(request):
+    """Return current generation progress for the loader."""
+    return JsonResponse({
+        'running': GENERATION_STATE['running'],
+        'generation': GENERATION_STATE['generation_num'],
+        'fitness': round(GENERATION_STATE['fitness'] * 100, 1),
+        'total': GENERATION_STATE['total_generations'],
+        'terminate': GENERATION_STATE['terminate'],
+    })
 
 
-@login_required
-def assignmentDelete(request, pk):
-    assignment = SectionCourseAssignment.objects.filter(pk=pk)
-    if request.method == 'POST':
-        assignment.delete()
-        return redirect('assignmentEdit')
+def api_stop_generation(request):
+    """Signal the generator to stop."""
+    GENERATION_STATE['terminate'] = True
+    return redirect('dashboard')
 
 
-
-
-'''
-Error pages
-'''
+# ──────────────────────────────────────────────────────────────
+# Error pages
+# ──────────────────────────────────────────────────────────────
 
 def error_404(request, exception):
-    return render(request,'errors/404.html', {})
+    return render(request, 'errors/404.html', {}, status=404)
 
-def error_500(request, *args, **argv):
-    return render(request,'errors/500.html', {})
+
+def error_500(request, *args, **kwargs):
+    return render(request, 'errors/500.html', {}, status=500)
