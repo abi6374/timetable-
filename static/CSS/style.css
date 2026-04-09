@@ -1122,6 +1122,72 @@ input, select, textarea { font-family: inherit; }
   font-style: italic;
 }
 
+/* Break / Lunch columns */
+.break-col, .lunch-col {
+  width: 30px !important;
+  min-width: 30px !important;
+  max-width: 36px !important;
+}
+.timetable-grid thead th.break-col,
+.timetable-grid thead th.lunch-col {
+  padding: 4px 2px;
+  font-size: 0.6rem;
+  letter-spacing: 0.3px;
+}
+.timetable-grid thead th.break-col .break-label {
+  writing-mode: vertical-lr;
+  text-orientation: mixed;
+  color: #b45309;
+  font-weight: 700;
+  font-size: 0.58rem;
+}
+.timetable-grid thead th.lunch-col .break-label {
+  writing-mode: vertical-lr;
+  text-orientation: mixed;
+  color: #15803d;
+  font-weight: 700;
+  font-size: 0.58rem;
+}
+.break-cell {
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(180, 83, 9, 0.04),
+    rgba(180, 83, 9, 0.04) 4px,
+    rgba(180, 83, 9, 0.08) 4px,
+    rgba(180, 83, 9, 0.08) 8px
+  ) !important;
+  width: 30px !important;
+}
+.lunch-cell {
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(21, 128, 61, 0.04),
+    rgba(21, 128, 61, 0.04) 4px,
+    rgba(21, 128, 61, 0.08) 4px,
+    rgba(21, 128, 61, 0.08) 8px
+  ) !important;
+  width: 30px !important;
+}
+.break-marker {
+  font-size: 0.9rem;
+  opacity: 0.5;
+}
+
+/* Continuation (multi-slot lab) */
+.tt-cell.continuation {
+  opacity: 0.85;
+  border-left-style: dashed;
+}
+
+/* Section header with download */
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
 /* ─── Empty State ────────────────────────────────────────── */
 .empty-state {
   text-align: center;

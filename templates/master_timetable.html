@@ -59,7 +59,7 @@
   <div class="legend-item"><div class="legend-dot theory"></div> Theory</div>
   <div class="legend-item"><div class="legend-dot lab"></div> Laboratory</div>
   <div class="legend-item"><div class="legend-dot elective"></div> Elective</div>
-  <div class="legend-item"><div class="legend-dot common"></div> Common</div>
+  <div class="legend-item"><div class="legend-dot common"></div> Common / Activity</div>
 </div>
 
 {% if conflicts.total > 0 %}
@@ -80,14 +80,21 @@
 </div>
 {% endif %}
 
-<!-- Section View -->
+<!-- ═══ SECTION VIEW ═══ -->
 {% if view_type == 'section' %}
   {% for sec_id, data in sections_data.items %}
   <div class="timetable-section">
     <div class="section-header">
-      <i class="bi bi-table" style="color: var(--primary); font-size: 1.1rem;"></i>
-      <span class="section-title">{{ data.section.label }}</span>
-      <span class="section-dept">{{ data.section.department.code }}</span>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <i class="bi bi-table" style="color: var(--primary); font-size: 1.1rem;"></i>
+        <span class="section-title">{{ data.section.label }}</span>
+        <span class="section-dept">{{ data.section.department.code }}</span>
+      </div>
+      {% for tt in data.section.timetables.all %}
+      <a href="{% url 'timetable_download' tt.pk %}?format=html" target="_blank" class="btn btn-sm btn-primary" title="Download PDF">
+        <i class="bi bi-download"></i> Download
+      </a>
+      {% endfor %}
     </div>
     <div class="card" style="padding: 0; overflow: hidden;">
       <div class="table-wrap">
@@ -96,7 +103,13 @@
             <tr>
               <th>Day</th>
               {% for slot in slots %}
-              <th>P{{ slot.slot_number }}<span class="slot-time">{{ slot.start_time|time:"h:i A" }}</span></th>
+                {% if slot.slot_type == 'BREAK' %}
+                <th class="break-col"><span class="break-label">Break</span><span class="slot-time">{{ slot.start_time|time:"h:i A" }}</span></th>
+                {% elif slot.slot_type == 'LUNCH' %}
+                <th class="lunch-col"><span class="break-label">Lunch</span><span class="slot-time">{{ slot.start_time|time:"h:i A" }}</span></th>
+                {% else %}
+                <th>P{{ slot.slot_number }}<span class="slot-time">{{ slot.start_time|time:"h:i A" }}</span></th>
+                {% endif %}
               {% endfor %}
             </tr>
           </thead>
@@ -105,16 +118,22 @@
             <tr>
               <th>{{ day.1 }}</th>
               {% for slot in slots %}
-              <td>
-                {% timetable_cell data.grid day.0 slot.slot_number as cell %}
-                {% if cell %}
-                <div class="tt-cell {{ cell.subject_type|lower }}">
-                  <span class="tt-subject">{{ cell.subject_short }}</span>
-                  <span class="tt-faculty">{{ cell.faculty_name }}</span>
-                  <span class="tt-room">{{ cell.room }}</span>
-                </div>
-                {% else %}<span class="tt-empty">—</span>{% endif %}
-              </td>
+                {% if slot.slot_type == 'BREAK' %}
+                <td class="break-cell"><div class="break-marker">☕</div></td>
+                {% elif slot.slot_type == 'LUNCH' %}
+                <td class="lunch-cell"><div class="break-marker">🍽️</div></td>
+                {% else %}
+                <td>
+                  {% timetable_cell data.grid day.0 slot.slot_number as cell %}
+                  {% if cell %}
+                  <div class="tt-cell {{ cell.subject_type|lower }}{% if cell.is_continuation %} continuation{% endif %}">
+                    <span class="tt-subject">{{ cell.subject_short }}</span>
+                    <span class="tt-faculty">{{ cell.faculty_name }}</span>
+                    <span class="tt-room">{{ cell.room }}</span>
+                  </div>
+                  {% else %}<span class="tt-empty">—</span>{% endif %}
+                </td>
+                {% endif %}
               {% endfor %}
             </tr>
             {% endfor %}
@@ -134,7 +153,7 @@
   {% endfor %}
 {% endif %}
 
-<!-- Faculty View -->
+<!-- ═══ FACULTY VIEW ═══ -->
 {% if view_type == 'faculty' %}
   {% for fac_id, data in faculty_data.items %}
   <div class="timetable-section">
@@ -153,7 +172,13 @@
             <tr>
               <th>Day</th>
               {% for slot in slots %}
-              <th>P{{ slot.slot_number }}<span class="slot-time">{{ slot.start_time|time:"h:i A" }}</span></th>
+                {% if slot.slot_type == 'BREAK' %}
+                <th class="break-col"><span class="break-label">Break</span></th>
+                {% elif slot.slot_type == 'LUNCH' %}
+                <th class="lunch-col"><span class="break-label">Lunch</span></th>
+                {% else %}
+                <th>P{{ slot.slot_number }}<span class="slot-time">{{ slot.start_time|time:"h:i A" }}</span></th>
+                {% endif %}
               {% endfor %}
             </tr>
           </thead>
@@ -162,16 +187,22 @@
             <tr>
               <th>{{ day.1 }}</th>
               {% for slot in slots %}
-              <td>
-                {% timetable_cell data.grid day.0 slot.slot_number as cell %}
-                {% if cell %}
-                <div class="tt-cell {{ cell.subject_type|lower }}">
-                  <span class="tt-subject">{{ cell.subject_short }}</span>
-                  {% if cell.section %}<span class="tt-section-label">{{ cell.section }}</span>{% endif %}
-                  <span class="tt-room">{{ cell.room }}</span>
-                </div>
-                {% else %}<span class="tt-empty">—</span>{% endif %}
-              </td>
+                {% if slot.slot_type == 'BREAK' %}
+                <td class="break-cell"><div class="break-marker">☕</div></td>
+                {% elif slot.slot_type == 'LUNCH' %}
+                <td class="lunch-cell"><div class="break-marker">🍽️</div></td>
+                {% else %}
+                <td>
+                  {% timetable_cell data.grid day.0 slot.slot_number as cell %}
+                  {% if cell %}
+                  <div class="tt-cell {{ cell.subject_type|lower }}">
+                    <span class="tt-subject">{{ cell.subject_short }}</span>
+                    {% if cell.section %}<span class="tt-section-label">{{ cell.section }}</span>{% endif %}
+                    <span class="tt-room">{{ cell.room }}</span>
+                  </div>
+                  {% else %}<span class="tt-empty">—</span>{% endif %}
+                </td>
+                {% endif %}
               {% endfor %}
             </tr>
             {% endfor %}
@@ -191,7 +222,7 @@
   {% endfor %}
 {% endif %}
 
-<!-- Room View -->
+<!-- ═══ ROOM VIEW ═══ -->
 {% if view_type == 'room' %}
   {% for rm_id, data in room_data.items %}
   <div class="timetable-section">
@@ -206,7 +237,13 @@
             <tr>
               <th>Day</th>
               {% for slot in slots %}
-              <th>P{{ slot.slot_number }}<span class="slot-time">{{ slot.start_time|time:"h:i A" }}</span></th>
+                {% if slot.slot_type == 'BREAK' %}
+                <th class="break-col"><span class="break-label">Break</span></th>
+                {% elif slot.slot_type == 'LUNCH' %}
+                <th class="lunch-col"><span class="break-label">Lunch</span></th>
+                {% else %}
+                <th>P{{ slot.slot_number }}<span class="slot-time">{{ slot.start_time|time:"h:i A" }}</span></th>
+                {% endif %}
               {% endfor %}
             </tr>
           </thead>
@@ -215,16 +252,22 @@
             <tr>
               <th>{{ day.1 }}</th>
               {% for slot in slots %}
-              <td>
-                {% timetable_cell data.grid day.0 slot.slot_number as cell %}
-                {% if cell %}
-                <div class="tt-cell {{ cell.subject_type|lower }}">
-                  <span class="tt-subject">{{ cell.subject_short }}</span>
-                  {% if cell.section %}<span class="tt-section-label">{{ cell.section }}</span>{% endif %}
-                  <span class="tt-faculty">{{ cell.faculty_name }}</span>
-                </div>
-                {% else %}<span class="tt-empty">—</span>{% endif %}
-              </td>
+                {% if slot.slot_type == 'BREAK' %}
+                <td class="break-cell"><div class="break-marker">☕</div></td>
+                {% elif slot.slot_type == 'LUNCH' %}
+                <td class="lunch-cell"><div class="break-marker">🍽️</div></td>
+                {% else %}
+                <td>
+                  {% timetable_cell data.grid day.0 slot.slot_number as cell %}
+                  {% if cell %}
+                  <div class="tt-cell {{ cell.subject_type|lower }}">
+                    <span class="tt-subject">{{ cell.subject_short }}</span>
+                    {% if cell.section %}<span class="tt-section-label">{{ cell.section }}</span>{% endif %}
+                    <span class="tt-faculty">{{ cell.faculty_name }}</span>
+                  </div>
+                  {% else %}<span class="tt-empty">—</span>{% endif %}
+                </td>
+                {% endif %}
               {% endfor %}
             </tr>
             {% endfor %}

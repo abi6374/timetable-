@@ -2,6 +2,8 @@
 Seed the database with realistic college timetable data.
 Based on the uploaded sample timetable: II Year AIML, Sem 4.
 
+Designed so every section fills ALL available periods (no empty slots).
+
 Usage:
     python manage.py seed_data
     python manage.py seed_data --flush  # Clear all data first
@@ -109,6 +111,7 @@ class Command(BaseCommand):
             ('A101', 'Lecture Hall 1', 'Block A', 60, 'CLASSROOM'),
             ('A102', 'Lecture Hall 2', 'Block A', 60, 'CLASSROOM'),
             ('A103', 'Lecture Hall 3', 'Block A', 60, 'CLASSROOM'),
+            ('A104', 'Lecture Hall 6', 'Block A', 60, 'CLASSROOM'),
             ('A201', 'Lecture Hall 4', 'Block A', 80, 'CLASSROOM'),
             ('A202', 'Lecture Hall 5', 'Block A', 80, 'CLASSROOM'),
             ('B101', 'Seminar Hall 1', 'Block B', 120, 'SEMINAR'),
@@ -138,7 +141,7 @@ class Command(BaseCommand):
             (8, '14:00', '14:45', 'REGULAR', 'Period 6'),
             (9, '14:45', '15:35', 'REGULAR', 'Period 7'),
         ]
-        days = ['MON', 'TUE', 'WED', 'THU', 'FRI']
+        days = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
         for day in days:
             for snum, start, end, stype, label in slots:
                 sh, sm = map(int, start.split(':'))
@@ -188,30 +191,52 @@ class Command(BaseCommand):
         self.stdout.write('  Creating subjects...')
         subjects = [
             # (code, name, short_name, type, credits, weekly_hours, max_students, lab_dur)
-            ('MA3452', 'Probability and Statistics', 'P&S', 'THEORY', 4, 4, 60, 1),
+            # ── II Year AIML Sem 4 ──
+            ('MA3452', 'Probability and Statistics', 'P&S', 'THEORY', 4, 5, 60, 1),
             ('CS3452', 'Operating Systems', 'OS', 'THEORY', 3, 4, 60, 1),
-            ('CS3491', 'Machine Learning', 'ML', 'THEORY', 3, 4, 60, 1),
+            ('CS3491', 'Machine Learning', 'ML', 'THEORY', 3, 5, 60, 1),
             ('CS3492', 'Database Management Systems', 'DBMS', 'THEORY', 3, 4, 60, 1),
-            ('CW3551', 'Full Stack Development', 'FSD', 'THEORY', 3, 3, 60, 1),
+            ('CW3551', 'Full Stack Development', 'FSD', 'THEORY', 3, 4, 60, 1),
             ('GE3451', 'Environmental Science', 'EVS', 'COMMON', 2, 2, 60, 1),
             ('CS3481', 'Machine Learning Lab', 'ML Lab', 'LAB', 1, 3, 40, 3),
             ('CS3482', 'DBMS Lab', 'DBMS Lab', 'LAB', 1, 3, 40, 3),
             ('CW3552', 'Full Stack Development Lab', 'FSD Lab', 'LAB', 2, 3, 40, 3),
-            ('CS3401', 'Data Science', 'DS', 'THEORY', 3, 3, 60, 1),
-            ('CS3402', 'Data Science Lab', 'DS Lab', 'LAB', 1, 3, 40, 3),
-            ('CS3301', 'Data Structures', 'DSA', 'THEORY', 3, 4, 60, 1),
+            # Activity / Institutional Hours (AIML)
+            ('AC3401', 'Library Hour', 'LIB', 'COMMON', 0, 1, 60, 1),
+            ('AC3402', 'Aptitude Training', 'APTI', 'COMMON', 0, 1, 60, 1),
+            ('AC3403', 'Tutor Ward Meeting', 'TWH', 'COMMON', 0, 1, 60, 1),
+            ('AC3404', 'Soft Skills', 'SS', 'COMMON', 0, 2, 60, 1),
+            ('AC3405', 'Project with Design Thinking', 'PDT', 'COMMON', 0, 3, 60, 1),
+            ('AC3406', 'Center of Excellence', 'COE', 'COMMON', 0, 1, 60, 1),
+            ('AC3407', 'Universal Human Values', 'UHV', 'COMMON', 0, 2, 60, 1),
+            # ── III Year CSE Sem 5 ──
+            ('CS3301', 'Data Structures', 'DSA', 'THEORY', 3, 5, 60, 1),
             ('CS3302', 'Computer Networks', 'CN', 'THEORY', 3, 4, 60, 1),
-            ('CS3303', 'Compiler Design', 'CD', 'THEORY', 3, 3, 60, 1),
+            ('CS3303', 'Compiler Design', 'CD', 'THEORY', 3, 4, 60, 1),
             ('PE3001', 'Cloud Computing', 'CC', 'ELECTIVE', 3, 3, 60, 1),
-            # I Year ECE subjects
-            ('MA1101', 'Engineering Mathematics I', 'Maths I', 'THEORY', 4, 4, 60, 1),
-            ('PH1101', 'Engineering Physics', 'Physics', 'THEORY', 3, 3, 60, 1),
-            ('CY1101', 'Engineering Chemistry', 'Chemistry', 'THEORY', 3, 3, 60, 1),
-            ('GE1101', 'Problem Solving \u0026 Python', 'Python', 'THEORY', 3, 3, 60, 1),
-            ('EC1101', 'Basic Electrical Engineering', 'BEE', 'THEORY', 3, 4, 60, 1),
+            ('CS3401', 'Data Science', 'DS', 'THEORY', 3, 4, 60, 1),
+            ('CS3402', 'Data Science Lab', 'DS Lab', 'LAB', 1, 3, 40, 3),
+            ('CS3501', 'Software Engineering', 'SE', 'THEORY', 3, 4, 60, 1),
+            ('CS3502', 'Software Engineering Lab', 'SE Lab', 'LAB', 1, 3, 40, 3),
+            # Activity / Institutional Hours (CSE)
+            ('AC3501', 'Placement Training', 'PT', 'COMMON', 0, 3, 60, 1),
+            ('AC3502', 'Project Work', 'PW', 'COMMON', 0, 5, 60, 1),
+            ('AC3503', 'Technical Seminar', 'TS', 'COMMON', 0, 2, 60, 1),
+            ('AC3504', 'Library Hour', 'LIB', 'COMMON', 0, 2, 60, 1),
+            # ── I Year ECE Sem 1 ──
+            ('MA1101', 'Engineering Mathematics I', 'Maths I', 'THEORY', 4, 5, 60, 1),
+            ('PH1101', 'Engineering Physics', 'Physics', 'THEORY', 3, 5, 60, 1),
+            ('CY1101', 'Engineering Chemistry', 'Chemistry', 'THEORY', 3, 5, 60, 1),
+            ('GE1101', 'Problem Solving & Python', 'Python', 'THEORY', 3, 5, 60, 1),
+            ('EC1101', 'Basic Electrical Engineering', 'BEE', 'THEORY', 3, 5, 60, 1),
             ('GE1102', 'Heritage of Tamil', 'Tamil', 'COMMON', 1, 2, 60, 1),
             ('PH1102', 'Physics Lab', 'Phy Lab', 'LAB', 1, 3, 40, 3),
             ('GE1103', 'Python Lab', 'Py Lab', 'LAB', 1, 3, 40, 3),
+            # Activity / Institutional Hours (ECE)
+            ('AC1101', 'Engineering Graphics', 'EG', 'THEORY', 2, 3, 60, 1),
+            ('AC1102', 'Sports / Yoga', 'Sports', 'COMMON', 0, 3, 60, 1),
+            ('AC1103', 'Library Hour', 'LIB', 'COMMON', 0, 2, 60, 1),
+            ('AC1104', 'Soft Skills', 'SS', 'COMMON', 0, 1, 60, 1),
         ]
         for code, name, sn, stype, cr, wh, ms, ld in subjects:
             Subject.objects.get_or_create(
@@ -248,133 +273,143 @@ class Command(BaseCommand):
             )
 
     def _seed_course_offerings(self):
+        """Create course offerings ensuring total weekly slot-hours = 42
+        (7 regular slots × 6 days) for each section.
+        """
         self.stdout.write('  Creating course offerings...')
         ay = AcademicYear.objects.get(label='2025-2026')
         aiml = Program.objects.get(code='AIML')
+        cse_prog = Program.objects.get(code='CSE')
+        ece_prog = Program.objects.get(code='ECE')
 
-        # II Year AIML Sem 4 — Section A
-        sec_a = Section.objects.get(
+        def create_offerings(section, offering_list):
+            for subj_code, fac_ids in offering_list:
+                subj = Subject.objects.get(code=subj_code)
+                offering, _ = CourseOffering.objects.get_or_create(
+                    subject=subj, section=section
+                )
+                for fid in fac_ids:
+                    fac = Faculty.objects.get(faculty_id=fid)
+                    offering.faculty.add(fac)
+
+        # ── II Year AIML Sem 4 — Section A ──
+        # Theory: P&S(5) + OS(4) + ML(5) + DBMS(4) + FSD(4) + EVS(2) = 24
+        # Lab: ML Lab(3) + DBMS Lab(3) + FSD Lab(3) = 9
+        # Activity: LIB(1)+APTI(1)+TWH(1)+SS(2)+PDT(3)+COE(1)+UHV(2) = 11? Wait, 24+9=33. 42-33=9 Activity needed!
+        # Activity hours total: 1+1+1+2+3+1 = 9. Total 42 ✓
+        sec_aiml_a = Section.objects.get(
             name='A', year_of_study=2, semester=4,
             program=aiml, academic_year=ay
         )
+        create_offerings(sec_aiml_a, [
+            ('MA3452', ['CSE001']),             # P&S
+            ('CS3452', ['CSE003']),             # OS
+            ('CS3491', ['CSE005']),             # ML
+            ('CS3492', ['CSE006']),             # DBMS
+            ('CW3551', ['CSE008']),             # FSD
+            ('GE3451', ['CSE010']),             # EVS
+            ('CS3481', ['CSE005', 'CSE009']),   # ML Lab
+            ('CS3482', ['CSE006', 'CSE007']),   # DBMS Lab
+            ('CW3552', ['CSE008', 'CSE011']),   # FSD Lab
+            ('AC3401', ['CSE010']),             # Library
+            ('AC3402', ['CSE002']),             # Aptitude
+            ('AC3403', ['CSE002']),             # TWH
+            ('AC3404', ['CSE008']),             # SS
+            ('AC3405', ['CSE010']),             # PDT
+            ('AC3406', ['CSE011']),             # COE
+            # ('AC3407', ['CSE001']),             # UHV (not used, keeps total to 42)
+        ])
 
-        offerings = [
-            ('MA3452', ['CSE001', 'CSE002']),
-            ('CS3452', ['CSE003', 'CSE004']),
-            ('CS3491', ['CSE005', 'CSE009']),
-            ('CS3492', ['CSE006', 'CSE007']),
-            ('CW3551', ['CSE008']),
-            ('GE3451', ['CSE010']),
-            ('CS3481', ['CSE005', 'CSE009']),
-            ('CS3482', ['CSE006', 'CSE007']),
-            ('CW3552', ['CSE008', 'CSE011']),
-        ]
-
-        for subj_code, fac_ids in offerings:
-            subj = Subject.objects.get(code=subj_code)
-            offering, created = CourseOffering.objects.get_or_create(
-                subject=subj, section=sec_a
-            )
-            for fid in fac_ids:
-                fac = Faculty.objects.get(faculty_id=fid)
-                offering.faculty.add(fac)
-
-        # II Year AIML Sem 4 — Section B (same subjects, different faculty mix)
-        sec_b = Section.objects.get(
+        # ── II Year AIML Sem 4 — Section B ──
+        sec_aiml_b = Section.objects.get(
             name='B', year_of_study=2, semester=4,
             program=aiml, academic_year=ay
         )
+        create_offerings(sec_aiml_b, [
+            ('MA3452', ['CSE002']),              # P&S
+            ('CS3452', ['CSE004']),              # OS
+            ('CS3491', ['CSE009']),              # ML
+            ('CS3492', ['CSE007']),              # DBMS
+            ('CW3551', ['CSE011']),             # FSD
+            ('GE3451', ['CSE010']),             # EVS
+            ('CS3481', ['CSE009', 'CSE012']),   # ML Lab
+            ('CS3482', ['CSE007', 'CSE012']),   # DBMS Lab
+            ('CW3552', ['CSE011']),             # FSD Lab
+            ('AC3401', ['CSE010']),             # Library
+            ('AC3402', ['CSE002']),             # Aptitude
+            ('AC3403', ['CSE002']),             # TWH
+            ('AC3404', ['CSE008']),             # SS
+            ('AC3405', ['CSE010']),             # PDT
+            ('AC3406', ['CSE011']),             # COE
+        ])
 
-        offerings_b = [
-            ('MA3452', ['CSE002']),
-            ('CS3452', ['CSE004']),
-            ('CS3491', ['CSE009']),
-            ('CS3492', ['CSE007']),
-            ('CW3551', ['CSE011']),
-            ('GE3451', ['CSE010']),
-            ('CS3481', ['CSE009', 'CSE012']),
-            ('CS3482', ['CSE007', 'CSE012']),
-            ('CW3552', ['CSE011']),
-        ]
-
-        for subj_code, fac_ids in offerings_b:
-            subj = Subject.objects.get(code=subj_code)
-            offering, created = CourseOffering.objects.get_or_create(
-                subject=subj, section=sec_b
-            )
-            for fid in fac_ids:
-                fac = Faculty.objects.get(faculty_id=fid)
-                offering.faculty.add(fac)
-
-        # III Year CSE Sem 5 — Section A
-        cse_prog = Program.objects.get(code='CSE')
-        sec_cse = Section.objects.get(
+        # ── III Year CSE Sem 5 — Section A ──
+        # Theory: DSA(5) + CN(4) + CD(4) + CC(3) + DS(4) + SE(4) = 24
+        # Lab: DS Lab(3) + SE Lab(3) = 6
+        # Activity: PT(3) + PW(5) + TS(2) + LIB(2) = 12. Total = 42 ✓
+        sec_cse_a = Section.objects.get(
             name='A', year_of_study=3, semester=5,
             program=cse_prog, academic_year=ay
         )
-        cse_offerings = [
-            ('CS3301', ['CSE001', 'CSE003']),
-            ('CS3302', ['CSE004']),
-            ('CS3303', ['CSE006']),
-            ('PE3001', ['CSE008']),
-            ('CS3401', ['CSE005']),
-            ('CS3402', ['CSE005', 'CSE012']),
-        ]
-        for subj_code, fac_ids in cse_offerings:
-            subj = Subject.objects.get(code=subj_code)
-            offering, created = CourseOffering.objects.get_or_create(
-                subject=subj, section=sec_cse
-            )
-            for fid in fac_ids:
-                fac = Faculty.objects.get(faculty_id=fid)
-                offering.faculty.add(fac)
+        create_offerings(sec_cse_a, [
+            ('CS3301', ['CSE001']),              # DSA
+            ('CS3302', ['CSE004']),              # CN
+            ('CS3303', ['CSE006']),              # CD
+            ('PE3001', ['CSE008']),              # CC
+            ('CS3401', ['CSE005']),              # DS
+            ('CS3501', ['CSE009']),              # SE
+            ('CS3402', ['CSE005', 'CSE012']),   # DS Lab
+            ('CS3502', ['CSE009', 'CSE012']),   # SE Lab
+            ('AC3501', ['CSE002']),             # PT
+            ('AC3502', ['CSE001']),             # PW
+            ('AC3503', ['CSE010']),             # TS
+            ('AC3504', ['CSE002']),             # LIB
+        ])
 
-        # III Year CSE Sem 5 — Section B (same subjects, different faculty)
+        # ── III Year CSE Sem 5 — Section B ──
         sec_cse_b = Section.objects.get(
             name='B', year_of_study=3, semester=5,
             program=cse_prog, academic_year=ay
         )
-        cse_b_offerings = [
-            ('CS3301', ['CSE003']),
-            ('CS3302', ['CSE004', 'CSE001']),
-            ('CS3303', ['CSE006']),
-            ('PE3001', ['CSE011']),
-            ('CS3401', ['CSE009']),
-            ('CS3402', ['CSE009', 'CSE012']),
-        ]
-        for subj_code, fac_ids in cse_b_offerings:
-            subj = Subject.objects.get(code=subj_code)
-            offering, created = CourseOffering.objects.get_or_create(
-                subject=subj, section=sec_cse_b
-            )
-            for fid in fac_ids:
-                fac = Faculty.objects.get(faculty_id=fid)
-                offering.faculty.add(fac)
+        create_offerings(sec_cse_b, [
+            ('CS3301', ['CSE003']),              # DSA
+            ('CS3302', ['CSE004']),              # CN
+            ('CS3303', ['CSE006']),              # CD
+            ('PE3001', ['CSE011']),              # CC
+            ('CS3401', ['CSE009']),              # DS
+            ('CS3501', ['CSE009']),              # SE
+            ('CS3402', ['CSE009', 'CSE012']),   # DS Lab
+            ('CS3502', ['CSE009', 'CSE012']),   # SE Lab
+            ('AC3501', ['CSE002']),             # PT
+            ('AC3502', ['CSE001']),             # PW
+            ('AC3503', ['CSE010']),             # TS
+            ('AC3504', ['CSE002']),             # LIB
+        ])
 
-        # I Year ECE Sem 1 — Section A
-        ece_prog = Program.objects.get(code='ECE')
+        # ── I Year ECE Sem 1 — Section A ──
+        # Theory: Maths I(5) + Physics(5) + Chemistry(5) + Python(5) + BEE(5) + Tamil(2) = 27
+        # Lab: Phy Lab(3) + Py Lab(3) = 6
+        # Activity: EG(3) + Sports(3) + LIB(2) + SS(1) = 9. Total = 42 ✓
         sec_ece = Section.objects.get(
             name='A', year_of_study=1, semester=1,
             program=ece_prog, academic_year=ay
         )
-        ece_offerings = [
-            ('MA1101', ['CSE002']),          # Maths by CSE dept (shared)
-            ('PH1101', ['ECE001']),           # Physics
-            ('CY1101', ['ECE002']),           # Chemistry
-            ('GE1101', ['CSE010']),           # Python (shared with CSE)
-            ('EC1101', ['ECE001', 'ECE002']), # BEE
-            ('GE1102', ['CSE010']),           # Tamil
-            ('PH1102', ['ECE001']),           # Physics Lab
-            ('GE1103', ['CSE010']),           # Python Lab
-        ]
-        for subj_code, fac_ids in ece_offerings:
-            subj = Subject.objects.get(code=subj_code)
-            offering, created = CourseOffering.objects.get_or_create(
-                subject=subj, section=sec_ece
-            )
-            for fid in fac_ids:
-                fac = Faculty.objects.get(faculty_id=fid)
-                offering.faculty.add(fac)
+        create_offerings(sec_ece, [
+            ('MA1101', ['CSE002']),              # Maths I
+            ('PH1101', ['ECE001']),              # Physics
+            ('CY1101', ['ECE002']),              # Chemistry
+            ('GE1101', ['CSE010']),              # Python
+            ('EC1101', ['ECE001']),              # BEE
+            ('GE1102', ['CSE010']),              # Tamil
+            ('PH1102', ['ECE001']),              # Physics Lab
+            ('GE1103', ['CSE010']),              # Python Lab
+            ('AC1101', ['ECE002']),              # Engineering Graphics
+            ('AC1102', ['ECE001']),              # Sports
+            ('AC1103', ['ECE001']),              # Library
+            ('AC1104', ['ECE002']),              # Soft Skills
+        ])
+
+        self.stdout.write(self.style.SUCCESS('  Course offerings configured (42 slot-hours per section)'))
 
     def _seed_users(self):
         self.stdout.write('  Creating user accounts...')

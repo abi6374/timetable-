@@ -22,10 +22,10 @@ from .models import (
 # GA Parameters
 # ──────────────────────────────────────────────────────────────
 
-POPULATION_SIZE = 30
-NUMB_OF_ELITE_SCHEDULES = 2
-TOURNAMENT_SELECTION_SIZE = 8
-MUTATION_RATE = 0.05
+POPULATION_SIZE = 50
+NUMB_OF_ELITE_SCHEDULES = 4
+TOURNAMENT_SELECTION_SIZE = 10
+MUTATION_RATE = 0.08
 
 
 # ──────────────────────────────────────────────────────────────
@@ -195,14 +195,23 @@ class Schedule:
             cls.faculty = random.choice(faculty_list)
 
     def _calculate_fitness(self):
-        """Calculate fitness based on conflicts. 1.0 = perfect."""
+        """Calculate fitness based on conflicts. 1.0 = perfect.
+
+        Penalty sources:
+        - Room capacity mismatch
+        - Double-booked faculty across sections
+        - Double-booked section (same section, same time slot)
+        - Double-booked room
+        - Lab spanning into non-consecutive slots
+        - Uneven distribution (too many classes on one day, gaps on another)
+        """
         self._conflicts = 0
         classes = self.classes
 
         for i in range(len(classes)):
             # Room capacity check
             if classes[i].room and classes[i].room.seating_capacity < classes[i].subject.max_students:
-                self._conflicts += 1
+                self._conflicts += 50
 
             for j in range(i + 1, len(classes)):
                 if classes[i].time_slot is None or classes[j].time_slot is None:
@@ -220,16 +229,56 @@ class Schedule:
                     if (classes[i].faculty and classes[j].faculty and
                             classes[i].section.id != classes[j].section.id and
                             classes[i].faculty.id == classes[j].faculty.id):
-                        self._conflicts += 1
+                        self._conflicts += 100
 
                     # Same section, same time = double booking
                     if classes[i].section.id == classes[j].section.id:
-                        self._conflicts += 1
+                        self._conflicts += 100
 
                     # Same room at same time
                     if (classes[i].room and classes[j].room and
                             classes[i].room.id == classes[j].room.id):
-                        self._conflicts += 1
+                        self._conflicts += 100
+
+        # ── Distribution penalty ──
+        # ── Distribution penalty ──
+        # Penalise uneven distribution: check each section-day for gaps
+        # and penalize same subject multiple times on same day
+        section_day_slots = defaultdict(set)
+        section_day_subjects = defaultdict(list)
+        for cls in classes:
+            if cls.time_slot:
+                key = (cls.section.id, cls.time_slot.day)
+                section_day_slots[key].add(cls.time_slot.slot_number)
+                section_day_subjects[key].append(cls.subject.id)
+                if cls.duration_slots > 1:
+                    for offset in range(1, cls.duration_slots):
+                        section_day_slots[key].add(cls.time_slot.slot_number + offset)
+
+        available_days = list(self.data.slots_by_day.keys())
+        available_per_day = {d: len(self.data.slots_by_day[d]) for d in available_days}
+
+        for section in self.data.sections:
+            for day in available_days:
+                key = (section.id, day)
+                filled = len(section_day_slots.get(key, set()))
+                expected = available_per_day.get(day, 7)
+                gap = expected - filled
+                if gap > 0:
+                    # Square the gap so completely empty days are heavily penalized
+                    self._conflicts += gap ** 2
+                
+                # Penalize multiple classes of same subject on same day
+                # (Labs with duration_slots > 1 will only add 1 subject to the list so that's fine)
+                # But if same theory subject is scheduled twice, penalize
+                subjects_on_day = section_day_subjects.get(key, [])
+                if len(subjects_on_day) != len(set(subjects_on_day)):
+                    from collections import Counter
+                    counts = Counter(subjects_on_day)
+                    for count in counts.values():
+                        if count > 1:
+                            # Add heavily for each duplicate to discourage it
+                            self._conflicts += (count - 1) * 3
 
         return 1.0 / (self._conflicts + 1)
 

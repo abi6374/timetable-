@@ -6,12 +6,13 @@ from collections import defaultdict, OrderedDict
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
-from django.http import JsonResponse
+from django.http import JsonResponse, HttpResponse
+from django.template.loader import render_to_string
 from .models import (
     Department, Program, AcademicYear, Room, TimeSlot,
     Faculty, Subject, Section, CourseOffering,
     Timetable, TimetableEntry, UserProfile,
-    DAYS_OF_WEEK, YEAR_CHOICES,
+    DAYS_OF_WEEK, YEAR_CHOICES, SLOT_TYPES,
 )
 from .forms import (
     DepartmentForm, ProgramForm, AcademicYearForm, RoomForm,
@@ -159,10 +160,8 @@ def timetable_view(request, pk):
     # Build grid data: grid[day][slot_number] = entry
     grid = _build_timetable_grid(entries)
     days = [d for d in DAYS_OF_WEEK if d[0] in grid]
-    slots = TimeSlot.objects.filter(
-        slot_type__in=['REGULAR', 'LAB']
-    ).values(
-        'slot_number', 'start_time', 'end_time'
+    slots = TimeSlot.objects.values(
+        'slot_number', 'start_time', 'end_time', 'slot_type'
     ).distinct().order_by('slot_number')
 
     # Deduplicate slots by slot_number (take first occurrence)
@@ -247,10 +246,8 @@ def master_timetable(request):
         'filter_semester': semester,
     }
 
-    slots = TimeSlot.objects.filter(
-        slot_type__in=['REGULAR', 'LAB']
-    ).values(
-        'slot_number', 'start_time', 'end_time'
+    slots = TimeSlot.objects.values(
+        'slot_number', 'start_time', 'end_time', 'slot_type'
     ).distinct().order_by('slot_number')
 
     seen = set()
@@ -739,6 +736,95 @@ def api_stop_generation(request):
     """Signal the generator to stop."""
     GENERATION_STATE['terminate'] = True
     return redirect('dashboard')
+
+
+# ──────────────────────────────────────────────────────────────
+# Timetable PDF / Print Download
+# ──────────────────────────────────────────────────────────────
+
+@login_required
+def timetable_download(request, pk):
+    """Download a section timetable as PDF matching college format."""
+    timetable = get_object_or_404(
+        Timetable.objects.select_related(
+            'section__program', 'section__department', 'academic_year'
+        ),
+        pk=pk
+    )
+
+    entries = TimetableEntry.objects.filter(
+        timetable=timetable
+    ).select_related(
+        'course_offering__subject', 'time_slot', 'room', 'faculty'
+    ).order_by('time_slot__day', 'time_slot__slot_number')
+
+    grid = _build_timetable_grid(entries)
+
+    slots = TimeSlot.objects.values(
+        'slot_number', 'start_time', 'end_time', 'slot_type'
+    ).distinct().order_by('slot_number')
+    seen = set()
+    unique_slots = []
+    for s in slots:
+        if s['slot_number'] not in seen:
+            seen.add(s['slot_number'])
+            unique_slots.append(s)
+
+    days_with_data = [d for d in DAYS_OF_WEEK if d[0] in grid]
+
+    # Build subject legend (unique subjects in this timetable)
+    subjects_legend = []
+    seen_subjects = set()
+    for entry in entries:
+        subj = entry.course_offering.subject
+        if subj.id not in seen_subjects:
+            seen_subjects.add(subj.id)
+            def format_fac(f):
+                if f.initials:
+                    return f"{f.full_name} ({f.initials})"
+                return f.full_name
+                
+            faculty_names = ', '.join(
+                format_fac(f) for f in entry.course_offering.faculty.all()
+            )
+            subjects_legend.append({
+                'short_name': subj.short_name,
+                'name': subj.name,
+                'code': subj.code,
+                'type': subj.get_subject_type_display(),
+                'category': 'PC' if subj.subject_type in ['THEORY', 'LAB'] else subj.get_subject_type_display(),
+                'credits': subj.credits,
+                'weekly_hours': subj.weekly_hours,
+                'faculty': faculty_names,
+            })
+
+    context = {
+        'timetable': timetable,
+        'grid': grid,
+        'slots': unique_slots,
+        'days': days_with_data,
+        'subjects_legend': subjects_legend,
+    }
+
+    fmt = request.GET.get('format', 'pdf')
+
+    if fmt == 'html':
+        return render(request, 'timetable_pdf.html', context)
+
+    # PDF via xhtml2pdf
+    try:
+        from xhtml2pdf import pisa
+        html_string = render_to_string('timetable_pdf.html', context, request=request)
+        response = HttpResponse(content_type='application/pdf')
+        filename = f'timetable_{timetable.section.label.replace(" ", "_")}.pdf'
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        pisa_status = pisa.CreatePDF(html_string, dest=response)
+        if pisa_status.err:
+            return render(request, 'timetable_pdf.html', context)
+        return response
+    except ImportError:
+        # Fallback: serve as printable HTML page
+        return render(request, 'timetable_pdf.html', context)
 
 
 # ──────────────────────────────────────────────────────────────

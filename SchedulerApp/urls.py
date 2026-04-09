@@ -10,6 +10,7 @@ urlpatterns = [
     path('timetables/generate/', views.timetable_generate, name='timetable_generate'),
     path('timetables/<int:pk>/', views.timetable_view, name='timetable_view'),
     path('timetables/<int:pk>/action/', views.timetable_publish, name='timetable_publish'),
+    path('timetables/<int:pk>/download/', views.timetable_download, name='timetable_download'),
     path('timetables/master/', views.master_timetable, name='master_timetable'),
 
     # Departments
