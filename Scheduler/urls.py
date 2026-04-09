@@ -14,6 +14,7 @@ urlpatterns = [
          ),
          name='login'),
     path('accounts/', include('django.contrib.auth.urls')),
+    path('api/v1/', include('SchedulerApp.api_urls')),
     path('', include('SchedulerApp.urls')),
 ]
 
