@@ -47,6 +47,13 @@
     <option value="{{ val }}" {% if filter_year == val|stringformat:"d" %}selected{% endif %}>{{ label }}</option>
     {% endfor %}
   </select>
+  <label>Section:</label>
+  <select name="section" onchange="this.form.submit()">
+    <option value="">All Sections</option>
+    {% for sec in sections %}
+    <option value="{{ sec.id }}" {% if filter_section == sec.id|stringformat:"d" %}selected{% endif %}>{{ sec.label }}</option>
+    {% endfor %}
+  </select>
   <label>Semester:</label>
   <select name="semester" onchange="this.form.submit()">
     <option value="">All</option>

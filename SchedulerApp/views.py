@@ -118,6 +118,7 @@ def timetable_list(request):
     # Filters
     year = request.GET.get('year')
     department = request.GET.get('department')
+    section = request.GET.get('section')
     semester = request.GET.get('semester')
     status = request.GET.get('status')
 
@@ -125,6 +126,8 @@ def timetable_list(request):
         timetables = timetables.filter(section__year_of_study=year)
     if department:
         timetables = timetables.filter(section__department_id=department)
+    if section:
+        timetables = timetables.filter(section_id=section)
     if semester:
         timetables = timetables.filter(section__semester=semester)
     if status:
@@ -133,9 +136,11 @@ def timetable_list(request):
     return render(request, 'timetable_list.html', {
         'timetables': timetables,
         'departments': Department.objects.all(),
+        'sections': Section.objects.all(),
         'years': YEAR_CHOICES,
         'filter_year': year,
         'filter_department': department,
+        'filter_section': section,
         'filter_semester': semester,
         'filter_status': status,
     })
@@ -220,6 +225,7 @@ def master_timetable(request):
     view_type = request.GET.get('view', 'section')
     department_id = request.GET.get('department')
     year = request.GET.get('year')
+    section_id = request.GET.get('section')
     semester = request.GET.get('semester')
 
     filters = {'timetable__status__in': ['DRAFT', 'PUBLISHED']}
@@ -227,6 +233,8 @@ def master_timetable(request):
         filters['timetable__section__department_id'] = department_id
     if year:
         filters['timetable__section__year_of_study'] = year
+    if section_id:
+        filters['timetable__section_id'] = section_id
     if semester:
         filters['timetable__section__semester'] = semester
 
@@ -240,9 +248,11 @@ def master_timetable(request):
     context = {
         'view_type': view_type,
         'departments': Department.objects.all(),
+        'sections': Section.objects.all(),
         'years': YEAR_CHOICES,
         'filter_department': department_id,
         'filter_year': year,
+        'filter_section': section_id,
         'filter_semester': semester,
     }
 
@@ -661,18 +671,23 @@ def offering_list(request):
 
     year_filter = request.GET.get('year')
     dept_filter = request.GET.get('department')
+    sec_filter = request.GET.get('section')
     if year_filter:
         offerings = offerings.filter(section__year_of_study=year_filter)
     if dept_filter:
         offerings = offerings.filter(section__department_id=dept_filter)
+    if sec_filter:
+        offerings = offerings.filter(section_id=sec_filter)
 
     return render(request, 'offering_list.html', {
         'form': form,
         'offerings': offerings,
         'departments': Department.objects.all(),
+        'sections': Section.objects.all(),
         'years': YEAR_CHOICES,
         'filter_year': year_filter,
         'filter_department': dept_filter,
+        'filter_section': sec_filter,
     })
 
 
